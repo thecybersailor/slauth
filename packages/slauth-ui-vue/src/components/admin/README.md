@@ -43,6 +43,8 @@ All child components get context through `useAdminContext()`, no props passing n
 
 ### Basic Usage
 
+#开发衍生# To share the current login, obtain both clients from the same [Slauth client factory](../../../../slauth-ts/src/createClients.ts) and await restoration before mounting the admin interface.
+
 ```vue
 <template>
   <AdminLayout
@@ -55,12 +57,13 @@ All child components get context through `useAdminContext()`, no props passing n
 
 <script setup lang="ts">
 import { AdminLayout } from '@cybersailor/slauth-ui-vue'
-import { AdminApi } from '@cybersailor/slauth-ts'
+import { createClients } from '@cybersailor/slauth-ts'
 
-const adminClient = new AdminApi('http://localhost:3000', {})
-
-// Set admin session
-adminClient.setSession(currentUserSession)
+const { authClient, adminClient } = createClients({
+  auth: { url: 'https://example.org/auth' },
+  admin: { url: 'https://example.org/admin' }
+})
+if (!adminClient || !await authClient?.getSession()) throw new Error('Sign in first')
 
 const localization = {
   admin: {

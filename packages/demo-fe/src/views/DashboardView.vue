@@ -148,9 +148,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { authClient, authConfig, localizationConfig } from '@/lib/auth'
+import { authClient, authConfig, localizationConfig, sessionManager } from '@/lib/auth'
 import type { User, Session } from '@cybersailor/slauth-ts'
 import { UserDashboard, AuthConfig } from '@cybersailor/slauth-ui-vue'
 import type { AuthEvent } from '@cybersailor/slauth-ui-vue'
@@ -165,11 +165,18 @@ const error = ref<string | null>(null)
 const refreshing = ref(false)
 
 
+const stop = sessionManager.subscribe(next => {
+  session.value = next
+  user.value = next?.user ?? null
+  if (!next) void router.replace('/auth/signin')
+})
+onUnmounted(stop)
+
 // Load user data on component mount
 onMounted(async () => {
   try {
     // Get current session
-    const currentSession = authClient.getSession()
+    const currentSession = await authClient.getSession()
 
     if (!currentSession) {
       throw new Error('No active session found')
@@ -180,7 +187,7 @@ onMounted(async () => {
 
     // Optionally fetch fresh user data
     const userResponse = await authClient.getUser()
-    if (userResponse.user) {
+    if (userResponse.user && userResponse.user.id === session.value?.user?.id) {
       user.value = userResponse.user
     }
 
@@ -209,11 +216,7 @@ const handleSignOut = async () => {
 const refreshSession = async () => {
   refreshing.value = true
   try {
-    const data = await authClient.refreshSession()
-    if (data.session) {
-      session.value = data.session
-      user.value = data.session.user || null
-    }
+    await authClient.refreshSession()
   } catch (err) {
     console.error('Session refresh failed:', err)
     error.value = err instanceof Error ? err.message : 'Failed to refresh session'

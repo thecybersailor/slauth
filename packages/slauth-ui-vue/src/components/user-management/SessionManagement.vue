@@ -55,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { mergeLocalization } from '../../localization'
 import type { AuthEvent } from '../../types'
 import { useAuthContext } from '../../composables/useAuthContext'
@@ -118,7 +118,7 @@ const loadSessions = async () => {
   sessions.value = (result.sessions || []) as ApiSession[]
   
   // Get current session ID
-  const currentSession = authClient.getSession()
+  const currentSession = await authClient.getSession()
   currentSessionId.value = currentSession?.id || undefined
   
   formState.value.loading = false
@@ -181,20 +181,8 @@ const revokeAllSessions = async () => {
 }
 
 
-// Load sessions on mount
-onMounted(() => {
-  if (authClient.isAuthenticated()) {
-    loadSessions()
-  }
-})
-
-// Watch for auth state changes
-watch(() => authClient.isAuthenticated(), (isAuthenticated) => {
-  if (isAuthenticated) {
-    loadSessions()
-  } else {
-    sessions.value = []
-  }
+onMounted(async () => {
+  if (await authClient.isAuthenticated()) await loadSessions()
 })
 </script>
 

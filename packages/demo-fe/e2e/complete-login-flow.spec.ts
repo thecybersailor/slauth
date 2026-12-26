@@ -102,33 +102,9 @@ test.describe('Complete Login Flow', () => {
     })
 
     // ==================== Step 5: Verify authentication state ====================
-    await test.step('Verify authentication state and localStorage', async () => {
-
-      const authToken = await page.evaluate(() => {
-        return localStorage.getItem('aira.auth.token')
-      })
-
-      const authUser = await page.evaluate(() => {
-        return localStorage.getItem('aira.auth.token-user')
-      })
-
-      expect(authToken).toBeTruthy()
-      expect(authUser).toBeTruthy()
-
-      console.log('✅ Authentication state saved to localStorage')
-
-
-      const userInfo = JSON.parse(authUser)
-      expect(userInfo.email).toBe(userEmail)
-
-      expect(userInfo.email).toBeTruthy()
-      console.log('🔍 User object fields:', Object.keys(userInfo))
-
-      console.log('✅ User info verification passed:', {
-        email: userInfo.email,
-        confirmed: !!userInfo.confirmed_at,
-        lastSignIn: userInfo.last_sign_in_at
-      })
+    await test.step('Restore the same user after reload', async () => {
+      await page.reload()
+      await expect(page.getByTestId(TEST_IDS.USER_EMAIL)).toHaveText(userEmail)
     })
 
     // ==================== Step 6: Test logout functionality ====================
@@ -157,10 +133,8 @@ test.describe('Complete Login Flow', () => {
       console.log('✅ Logout successful, redirected to auth page')
 
 
-      const authToken = await page.evaluate(() => {
-        return localStorage.getItem('aira.auth.token')
-      })
-      expect(authToken).toBeNull()
+      await page.goto(testConfig.baseUrl + '/dashboard')
+      await expect(page.getByTestId(TEST_IDS.SIGNIN_EMAIL)).toBeVisible()
       console.log('✅ Authentication state cleared')
     })
 

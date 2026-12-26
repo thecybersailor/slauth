@@ -125,7 +125,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import type { Types } from '@cybersailor/slauth-ts'
 import { mergeLocalization } from '../../localization'
 import type { Localization, AuthEvent } from '../../types'
@@ -218,21 +218,8 @@ const formatEventTime = (timestamp: string): string => {
   return date.toLocaleDateString() + ' ' + date.toLocaleTimeString()
 }
 
-// Load data on mount
-onMounted(() => {
-  if (authClient.isAuthenticated()) {
-    loadData()
-  }
-})
-
-// Watch for auth state changes
-watch(() => authClient.isAuthenticated(), (isAuthenticated) => {
-  if (isAuthenticated) {
-    loadData()
-  } else {
-    auditEvents.value = []
-    devices.value = []
-  }
+onMounted(async () => {
+  if (await authClient.isAuthenticated()) await loadData()
 })
 </script>
 

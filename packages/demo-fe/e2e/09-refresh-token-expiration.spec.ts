@@ -73,101 +73,17 @@ test.describe('Refresh Token Expiration and Callbacks', () => {
       console.log('✅ Login successful')
     })
 
-    await test.step('Initialize callback tracking', async () => {
-      await page.evaluate(() => {
-        (window as any).authCallbacks = {
-          onSessionRefreshed: 0,
-          onUnauthorized: 0,
-          onAuthError: 0,
-          lastRefreshedSession: null,
-          lastError: null
-        }
-      })
-      console.log('✅ Callback tracking initialized')
+    await test.step('Renew through the dashboard and observe the callback', async () => {
+      const count = await page.evaluate(() => (window as any).__authCallbacks.onSessionRefreshed)
+      const response = page.waitForResponse(/\/token\?grant_type=refresh_token/)
+      await page.getByTestId('refresh-session-button').click()
+      expect((await response).status()).toBe(200)
+      await expect.poll(() => page.evaluate(() => (window as any).__authCallbacks.onSessionRefreshed)).toBe(count + 1)
     })
 
-    await test.step('Wait 2 seconds (token still valid)', async () => {
-      await page.waitForTimeout(2000)
-      console.log('✅ Waited 2 seconds, token should still be valid')
-    })
-
-    await test.step('Manually refresh token before expiration', async () => {
-      const result = await page.evaluate(async (backendUrl) => {
-        const sessionStr = localStorage.getItem('aira.auth.token')
-        const session = sessionStr ? JSON.parse(sessionStr) : null
-        
-        if (!session || !session.refresh_token) {
-          return { error: 'No refresh token found' }
-        }
-
-        const oldAccessToken = session.access_token
-        const oldRefreshToken = session.refresh_token
-
-        const response = await fetch(`${backendUrl}/auth/token?grant_type=refresh_token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            refresh_token: session.refresh_token
-          })
-        })
-
-        const data = await response.json()
-        
-        if (response.ok && data.data?.session) {
-          localStorage.setItem('aira.auth.token', JSON.stringify(data.data.session))
-          
-          return {
-            success: true,
-            status: response.status,
-            oldAccessToken: oldAccessToken,
-            newAccessToken: data.data.session.access_token,
-            oldRefreshToken: oldRefreshToken,
-            newRefreshToken: data.data.session.refresh_token,
-            tokensAreDifferent: oldAccessToken !== data.data.session.access_token,
-            refreshTokensAreDifferent: oldRefreshToken !== data.data.session.refresh_token
-          }
-        }
-
-        return { 
-          error: data.error || 'Refresh failed',
-          status: response.status
-        }
-      }, testConfig.backendUrl)
-
-      expect(result.success).toBe(true)
-      expect(result.status).toBe(200)
-      expect(result.tokensAreDifferent).toBe(true)
-      console.log('✅ Token refreshed successfully before expiration')
-      console.log(`   📊 Access tokens different: ${result.tokensAreDifferent}`)
-      console.log(`   📊 Refresh tokens different: ${result.refreshTokensAreDifferent}`)
-    })
-
-    await test.step('Verify new access token is valid', async () => {
-      const userInfoResult = await page.evaluate(async (backendUrl) => {
-        const sessionStr = localStorage.getItem('aira.auth.token')
-        const session = sessionStr ? JSON.parse(sessionStr) : null
-        
-        if (!session) return { error: 'No session' }
-
-        const response = await fetch(`${backendUrl}/auth/user`, {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`
-          }
-        })
-
-        const data = await response.json()
-        return {
-          status: response.status,
-          hasUser: !!data.data?.user,
-          email: data.data?.user?.email
-        }
-      }, testConfig.backendUrl)
-
-      expect(userInfoResult.status).toBe(200)
-      expect(userInfoResult.hasUser).toBe(true)
-      expect(userInfoResult.email).toBe(userEmail)
-      console.log('✅ New access token validated successfully')
+    await test.step('Restore the renewed session', async () => {
+      await page.reload()
+      await expect(page.getByTestId(TEST_IDS.USER_EMAIL)).toHaveText(userEmail)
     })
 
     await test.step('Reset session config to default', async () => {
@@ -248,84 +164,16 @@ test.describe('Refresh Token Expiration and Callbacks', () => {
       console.log('✅ Login successful')
     })
 
-    await test.step('Initialize callback tracking', async () => {
-      await page.evaluate(() => {
-        (window as any).authCallbacks = {
-          onSessionRefreshed: 0,
-          onUnauthorized: 0,
-          onAuthError: 0,
-          lastError: null
-        }
-      })
-      console.log('✅ Callback tracking initialized')
-    })
-
-    await test.step('Wait 3 seconds for session to expire', async () => {
-      await page.waitForTimeout(3000)
-      console.log('✅ Waited 3 seconds, session should be expired')
-    })
-
-    await test.step('Attempt to refresh expired token', async () => {
-      const result = await page.evaluate(async (backendUrl) => {
-        const sessionStr = localStorage.getItem('aira.auth.token')
-        const session = sessionStr ? JSON.parse(sessionStr) : null
-        
-        if (!session || !session.refresh_token) {
-          return { error: 'No refresh token found' }
-        }
-
-        const response = await fetch(`${backendUrl}/auth/token?grant_type=refresh_token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            refresh_token: session.refresh_token
-          })
-        })
-
-        const data = await response.json()
-        
-        return {
-          status: response.status,
-          ok: response.ok,
-          error: data.error,
-          errorKey: data.error?.key,
-          errorMessage: data.error?.message
-        }
-      }, testConfig.backendUrl)
-
-      expect(result.status).toBe(401)
-      expect(result.ok).toBe(false)
-      expect(result.errorKey).toBe('auth.session_expired')
-      console.log('✅ Refresh token correctly rejected after expiration')
-      console.log(`   📊 Status: ${result.status}`)
-      console.log(`   📊 Error: ${result.errorKey}`)
-      console.log(`   📊 Message: ${result.errorMessage}`)
-    })
-
-    await test.step('Verify old access token is also invalid', async () => {
-      const userInfoResult = await page.evaluate(async (backendUrl) => {
-        const sessionStr = localStorage.getItem('aira.auth.token')
-        const session = sessionStr ? JSON.parse(sessionStr) : null
-        
-        if (!session) return { error: 'No session' }
-
-        const response = await fetch(`${backendUrl}/auth/user`, {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`
-          }
-        })
-
-        const data = await response.json()
-        return {
-          status: response.status,
-          errorKey: data.error?.key
-        }
-      }, testConfig.backendUrl)
-
-      expect(userInfoResult.status).toBe(401)
-      console.log('✅ Old access token also rejected')
-      console.log(`   📊 Error: ${userInfoResult.errorKey}`)
+    await page.waitForFunction(start => Date.now() >= start + 2100, Date.now())
+    await test.step('Reject the expired refresh and require login on reload', async () => {
+      const response = page.waitForResponse(/\/token\?grant_type=refresh_token/)
+      await page.getByTestId('refresh-session-button').click()
+      const rejected = await response
+      expect(rejected.status()).toBe(401)
+      expect((await rejected.json()).error.key).toBe('auth.session_expired')
+      await expect(page.getByTestId('refresh-session-button')).toBeHidden()
+      await page.reload()
+      await expect(page.getByTestId(TEST_IDS.SIGNIN_EMAIL)).toBeVisible()
     })
 
     await test.step('Reset session config to default', async () => {
@@ -442,85 +290,24 @@ test.describe('Refresh Token Expiration and Callbacks', () => {
       console.log(`   onAuthError: ${callbacks.onAuthError}`)
     })
 
-    await test.step('Manually trigger refresh before expiration', async () => {
-      await page.waitForTimeout(2000)
-      
-      const refreshResult = await page.evaluate(async (backendUrl) => {
-        const sessionStr = localStorage.getItem('aira.auth.token')
-        const session = sessionStr ? JSON.parse(sessionStr) : null
-        
-        if (!session || !session.refresh_token) {
-          return { error: 'No refresh token found' }
-        }
-
-        const response = await fetch(`${backendUrl}/auth/token?grant_type=refresh_token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            refresh_token: session.refresh_token
-          })
-        })
-
-        const data = await response.json()
-        
-        if (response.ok && data.data?.session) {
-          localStorage.setItem('aira.auth.token', JSON.stringify(data.data.session))
-          
-          return {
-            success: true,
-            callbacks: (window as any).__authCallbacks
-          }
-        }
-
-        return { 
-          error: data.error || 'Refresh failed',
-          callbacks: (window as any).__authCallbacks
-        }
-      }, testConfig.backendUrl)
-
-      expect(refreshResult.success).toBe(true)
-      console.log('✅ Manual refresh successful')
-      console.log(`📊 onSessionRefreshed called: ${refreshResult.callbacks.onSessionRefreshed} times`)
-      console.log(`📊 onAuthError called: ${refreshResult.callbacks.onAuthError} times`)
+    await test.step('Renew through the dashboard and observe the callback', async () => {
+      const count = await page.evaluate(() => (window as any).__authCallbacks.onSessionRefreshed)
+      const response = page.waitForResponse(/\/token\?grant_type=refresh_token/)
+      await page.getByTestId('refresh-session-button').click()
+      expect((await response).status()).toBe(200)
+      await expect.poll(() => page.evaluate(() => (window as any).__authCallbacks.onSessionRefreshed)).toBe(count + 1)
     })
 
-    await test.step('Wait for expiration and attempt refresh', async () => {
-      await page.waitForTimeout(4000)
-      
-      const expiredRefreshResult = await page.evaluate(async (backendUrl) => {
-        const sessionStr = localStorage.getItem('aira.auth.token')
-        const session = sessionStr ? JSON.parse(sessionStr) : null
-        
-        if (!session || !session.refresh_token) {
-          return { error: 'No refresh token found' }
-        }
-
-        const response = await fetch(`${backendUrl}/auth/token?grant_type=refresh_token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            refresh_token: session.refresh_token
-          })
-        })
-
-        const data = await response.json()
-        
-        return {
-          success: response.ok,
-          status: response.status,
-          error: data.error,
-          callbacks: (window as any).__authCallbacks
-        }
-      }, testConfig.backendUrl)
-
-      expect(expiredRefreshResult.success).toBe(false)
-      expect(expiredRefreshResult.status).toBe(401)
-      console.log('✅ Expired refresh correctly failed')
-      console.log(`📊 Final callback counts:`)
-      console.log(`   onSessionRefreshed: ${expiredRefreshResult.callbacks.onSessionRefreshed}`)
-      console.log(`   onUnauthorized: ${expiredRefreshResult.callbacks.onUnauthorized}`)
-      console.log(`   onAuthError: ${expiredRefreshResult.callbacks.onAuthError}`)
-      console.log(`📊 Call history length: ${expiredRefreshResult.callbacks.callHistory.length}`)
+    await page.waitForFunction(start => Date.now() >= start + 5100, Date.now())
+    await test.step('Reject the expired refresh and require login on reload', async () => {
+      const response = page.waitForResponse(/\/token\?grant_type=refresh_token/)
+      await page.getByTestId('refresh-session-button').click()
+      const rejected = await response
+      expect(rejected.status()).toBe(401)
+      expect((await rejected.json()).error.key).toBe('auth.session_expired')
+      await expect(page.getByTestId('refresh-session-button')).toBeHidden()
+      await page.reload()
+      await expect(page.getByTestId(TEST_IDS.SIGNIN_EMAIL)).toBeVisible()
     })
 
     await test.step('Reset session config to default', async () => {

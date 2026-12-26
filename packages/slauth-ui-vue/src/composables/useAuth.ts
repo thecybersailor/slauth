@@ -40,12 +40,12 @@ export function useAuth(authClient: AuthApi, localization?: Localization): {
       clearError()
 
       // Get current session from auth client
-      const currentSession = authClient.getSession()
+      const currentSession = await authClient.getSession()
       session.value = currentSession
       user.value = currentSession?.user || null
 
       // Check if authenticated
-      if (authClient.isAuthenticated()) {
+      if (currentSession) {
         try {
           // Get fresh user data
           const userData = await authClient.getUser()

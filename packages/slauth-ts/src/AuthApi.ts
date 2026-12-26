@@ -2,6 +2,7 @@ import { createHttpClient, HttpClient } from './lib/fetch'
 import { createValidatedHttpClient, ValidatedApiClient } from './lib/validated-client'
 import { AuthError } from './lib/errors'
 import { debugLog } from './lib/helpers'
+import { logout } from './lib/session-protocol'
 import { SessionManager } from './lib/session-manager'
 import * as Schemas from './schemas/auth-api.schemas'
 import * as Types from './types/auth-api'
@@ -39,14 +40,13 @@ export class AuthApi {
         persistSession: config.persistSession,
         storage: config.storage,
         storageKey: config.storageKey,
-        crossTabRefreshLock: config.crossTabRefreshLock,
-        refreshLockKey: config.refreshLockKey,
         debug: config.debug,
         timeout: config.timeout,
         onSessionRefreshed: config.onSessionRefreshed
       })
 
     this.api = createValidatedHttpClient({
+      sessionGeneration: () => this.sessionManager.generation,
       refreshTokenFn: async () => (await this.sessionManager.refreshSession()) !== null,
       baseURL,
       ...config
@@ -54,6 +54,7 @@ export class AuthApi {
     this.sessionManager.bindRefreshClient(this.api)
 
     this.request = createHttpClient({
+      sessionGeneration: () => this.sessionManager.generation,
       refreshTokenFn: async () => (await this.sessionManager.refreshSession()) !== null,
       baseURL: '',
       ...config
@@ -61,7 +62,7 @@ export class AuthApi {
 
     this.syncTokenState()
     queueMicrotask(() => {
-      void this.sessionManager.initialize()
+      void this.sessionManager.initialize().catch(() => {})
     })
   }
 
@@ -70,7 +71,6 @@ export class AuthApi {
     this.sessionManager.registerTokenConsumer((token) => {
       debugLog(this.debug, '[slauth:AuthApi] token consumer called', {
         hasToken: !!token,
-        tokenPreview: token ? `${token.substring(0, 20)}...` : null
       })
       this.api.setAuth(token)
       this.request.setAuth(token)
@@ -102,6 +102,7 @@ export class AuthApi {
 
   // Authentication methods
   async signUp(credentials: Types.SignUpRequest): Promise<Types.AuthData> {
+    const version = this.sessionManager.generation
     const { data, error } = await this.api.postWithValidation<Types.AuthData>(
       '/signup',
       credentials,
@@ -117,13 +118,14 @@ export class AuthApi {
     }
 
     if (data.session) {
-      await this.sessionManager.setSession(data.session as Types.Session)
+      await this.sessionManager.setSession(data.session as Types.Session, version)
     }
 
     return data
   }
 
   async signInWithPassword(credentials: Types.SignInWithPasswordRequest): Promise<Types.AuthData> {
+    const version = this.sessionManager.generation
     const { data, error } = await this.api.postWithValidation<Types.AuthData>(
       '/token?grant_type=password',
       credentials,
@@ -139,7 +141,7 @@ export class AuthApi {
     }
 
     if (data.session) {
-      await this.sessionManager.setSession(data.session as Types.Session)
+      await this.sessionManager.setSession(data.session as Types.Session, version)
     }
 
     return data
@@ -164,6 +166,7 @@ export class AuthApi {
   }
 
   async verifyOtp(params: Types.VerifyOtpRequest): Promise<Types.AuthData> {
+    const version = this.sessionManager.generation
     const { data, error } = await this.api.postWithValidation<Types.AuthData>(
       '/verify',
       params,
@@ -176,13 +179,14 @@ export class AuthApi {
     }
 
     if (data.session) {
-      await this.sessionManager.setSession(data.session as Types.Session)
+      await this.sessionManager.setSession(data.session as Types.Session, version)
     }
 
     return data
   }
 
   async signInWithIdToken(credentials: Types.SignInWithIdTokenRequest): Promise<Types.AuthData> {
+    const version = this.sessionManager.generation
     const requestBody = {
       grant_type: 'id_token',
       id_token: credentials.credential,
@@ -201,7 +205,7 @@ export class AuthApi {
     }
 
     if (data.session) {
-      await this.sessionManager.setSession(data.session as Types.Session)
+      await this.sessionManager.setSession(data.session as Types.Session, version)
     }
 
     return data
@@ -229,6 +233,7 @@ export class AuthApi {
   }
 
   async handleSSOCallback(params: any): Promise<Types.AuthData> {
+    const version = this.sessionManager.generation
     const { data, error } = await this.api.postWithValidation<Types.AuthData>(
       '/sso/callback',
       params,
@@ -241,7 +246,7 @@ export class AuthApi {
     }
 
     if (data.session) {
-      await this.sessionManager.setSession(data.session as Types.Session)
+      await this.sessionManager.setSession(data.session as Types.Session, version)
     }
 
     return data
@@ -279,6 +284,7 @@ export class AuthApi {
   }
 
   async exchangeCodeForSession(code: string): Promise<Types.AuthData> {
+    const version = this.sessionManager.generation
     const urlParams = new URLSearchParams(window.location.search)
     const state = urlParams.get('state')
 
@@ -310,7 +316,7 @@ export class AuthApi {
     }
 
     if (data.session) {
-      await this.sessionManager.setSession(data.session as Types.Session)
+      await this.sessionManager.setSession(data.session as Types.Session, version)
       
       localStorage.removeItem('pkce_code_verifier')
     }
@@ -428,6 +434,7 @@ export class AuthApi {
   }
 
   async updateUser(attributes: Types.UpdateUserRequest): Promise<Types.UserData> {
+    const version = this.sessionManager.generation
     await this.requireSession()
 
     const { data, error } = await this.api.putWithValidation<Types.UserData>(
@@ -446,61 +453,24 @@ export class AuthApi {
       await this.sessionManager.setSession({
         ...session,
         user: { ...session.user, ...data.user }
-      })
+      }, version)
     }
 
     return data
   }
 
   async signOut(options: Types.SignOutRequest = {}): Promise<Types.SuccessResponse> {
-    const { data, error } = await this.api.postWithValidation<Types.SuccessResponse>(
-      '/logout',
-      { scope: options.scope },
-      Schemas.SignOutRequestSchema,
-      Schemas.SuccessResponseSchema
-    )
-
-    // Clear session regardless of API response
-    await this.sessionManager.clearSession()
-
-    if (error || !data) {
-      return Promise.reject(error || { message: 'No data returned', key: 'no_data' })
-    }
-
-    return data
+    let response: Types.SuccessResponse = { success: true }
+    await this.sessionManager.signOut(async credential => {
+      response = await logout(this.api, credential, options)
+    })
+    return response
   }
 
   async refreshSession(): Promise<Types.AuthData> {
-    const session = await this.requireSession()
-    if (!session.refresh_token) {
-      return Promise.reject({
-        message: 'No refresh token',
-        key: 'no_refresh_token'
-      })
-    }
-
-    const requestBody: Types.RefreshTokenRequest = {
-      refresh_token: session.refresh_token
-    }
-
-    // Mark this request to skip auto refresh to prevent infinite loop
-    const { data, error } = await this.api.postWithValidation<Types.AuthData>(
-      '/token?grant_type=refresh_token',
-      requestBody,
-      Schemas.RefreshTokenRequestSchema,
-      Schemas.AuthDataSchema,
-      { _skipAutoRefresh: true } as any
-    )
-
-    if (error || !data) {
-      return Promise.reject(error || { message: 'No data returned', key: 'no_data' })
-    }
-
-    if (data.session) {
-      await this.sessionManager.setSession(data.session as Types.Session)
-    }
-
-    return data
+    const session = await this.sessionManager.refreshSession()
+    if (!session) throw this.createAuthError('No session')
+    return session.user ? { session, user: session.user } : { session }
   }
 
   async updatePassword(request: Types.UpdatePasswordRequest): Promise<Record<string, any>> {
@@ -791,6 +761,7 @@ export class AuthApi {
   }
 
   async verifyMFAFactor(params: Types.MFAVerifyRequest): Promise<Types.MFAVerifyData> {
+    const version = this.sessionManager.generation
     await this.requireSession()
 
     const { data, error } = await this.api.postWithValidation<Types.MFAVerifyData>(
@@ -815,7 +786,7 @@ export class AuthApi {
         user: data.user
       } as Types.Session
 
-      await this.sessionManager.setSession(sessionData)
+      await this.sessionManager.setSession(sessionData, version)
     }
 
     return data

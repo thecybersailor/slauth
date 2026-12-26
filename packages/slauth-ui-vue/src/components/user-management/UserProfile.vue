@@ -98,7 +98,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { mergeLocalization, formatError } from '../../localization'
 import type { Localization, AuthEvent } from '../../types'
 import { useAuthContext } from '../../composables/useAuthContext'
@@ -202,25 +202,13 @@ const handleSubmit = async () => {
   // Emit auth event
   emit('auth-event', {
     event: 'profile_updated',
-    session: authClient.getSession(),
+    session: await authClient.getSession(),
     data: result
   })
 }
 
-// Watch for auth state changes
-watch(() => authClient.isAuthenticated(), (isAuthenticated) => {
-  if (isAuthenticated) {
-    loadUser()
-  } else {
-    user.value = null
-  }
-}, { immediate: true })
-
-// Initialize on mount
-onMounted(() => {
-  if (authClient.isAuthenticated()) {
-    loadUser()
-  }
+onMounted(async () => {
+  if (await authClient.isAuthenticated()) await loadUser()
 })
 </script>
 

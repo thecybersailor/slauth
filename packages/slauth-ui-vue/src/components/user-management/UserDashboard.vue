@@ -162,7 +162,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { mergeLocalization } from '../../localization'
 import type { Localization, AuthEvent } from '../../types'
 import { useAuthContext } from '../../composables/useAuthContext'
@@ -238,20 +238,8 @@ const handleAuthEvent = (event: AuthEvent) => {
   }
 }
 
-// Load user data on mount
-onMounted(() => {
-  if (authClient.isAuthenticated()) {
-    loadUser()
-  }
-})
-
-// Watch for auth state changes
-watch(() => authClient.isAuthenticated(), (isAuthenticated) => {
-  if (isAuthenticated) {
-    loadUser()
-  } else {
-    currentUser.value = null
-  }
+onMounted(async () => {
+  if (await authClient.isAuthenticated()) await loadUser()
 })
 </script>
 

@@ -10,30 +10,23 @@ npm install @cybersailor/slauth-ts
 
 ## Quick Start
 
+#开发衍生# To observe Slauth session changes, subscribe to the manager returned by [createClients](src/createClients.ts).
+
 ```typescript
-import { createClient } from '@cybersailor/slauth-ts'
+import { createClients } from '@cybersailor/slauth-ts'
 
-const auth = createClient({
-  url: 'http://localhost:8080',
-  apiKey: 'your-api-key'
+const { authClient, sessionManager } = createClients({
+  auth: { url: 'https://example.org/auth' }
 })
-
-// Sign up
-const { data, error } = await auth.signUp({
-  email: 'user@example.com',
-  password: 'Password123!'
-})
-
-// Sign in
-const { data, error } = await auth.signInWithPassword({
-  email: 'user@example.com',
-  password: 'Password123!'
-})
-
-// Listen to auth changes
-auth.onAuthStateChange((event, session) => {
-  console.log(event, session)
-})
+if (!authClient) throw new Error('Auth client unavailable')
+const stop = sessionManager.subscribe(session => console.log(Boolean(session)))
+if (!await authClient.getSession()) {
+  await authClient.signInWithPassword({
+    email: 'user@example.com',
+    password: 'Password123!'
+  })
+}
+stop()
 ```
 
 ## Features
@@ -67,10 +60,16 @@ auth.onAuthStateChange((event, session) => {
 
 ### Session Model
 
-- `SessionManager` is the single source of truth for session state
-- `getSession()` is async and waits for initialization/refresh
-- `AdminApi` does not expose `setSession()`; auth/admin clients share one `SessionManager`
-- Refresh failure fast-fails through `onUnauthorized`
+#用户主张# Use browser `localStorage` by default. The Slauth TypeScript library manages the entire session lifecycle.
+
+#开发衍生# To isolate credentials and serialize rotation, [SessionManager](src/lib/session-manager.ts) applies these rules.
+
+- Browser storage contains sensitive JSON accessible to scripts on the same origin. The default key uses the auth service URL. Use distinct `storageKey` values when multiple clients share that URL and need separate sessions. Supply a synchronous or asynchronous [SupportedStorage](src/lib/storage.ts) to override the store. Browser persistence requires Web Locks and BroadcastChannel. Unavailable storage or coordination APIs produce errors.
+- Node and server rendering keep state private to each manager by default. Explicit stores shared within a process use an in-process lock. Set `persistSession: false` for an isolated in-memory session in any environment.
+- Auth and admin clients share one manager. Await `getSession()` for restoration. Use `getSnapshot()` for the current in-memory value and `subscribe()` for changes. Compare `getOwner()` before and after asynchronous work to detect a replacement login, including a new login by the same user. This opaque identifier stays stable through rotation and returns `null` without an active session. Call `sessionManager.dispose()` when discarding the clients to release browser listeners.
+- Automatic refresh defaults to enabled. Initialization, reads of expired sessions through `getSession()`, manual refresh and HTTP 401 recovery share one renewal per manager. A separate short storage lock lets logout or a new login invalidate pending work. Tabs exchange change notifications without credentials. A stale request cannot retry under a replacement login.
+- The [native protocol](src/lib/session-protocol.ts) reads the session from `data.session` in a successful Pin response without an error. A rejected refresh credential or malformed success response clears the matching login. A network failure or HTTP 503 raises `TemporaryRefreshError` and preserves credentials for retry. See [lifecycle tests](src/lib/__tests__/session-lifecycle.test.ts).
+- For a custom protocol, supply `SessionProtocol<C, S>` to `SessionManager<C, S>`. The manager stores the fields of credential object `C` plus its reserved `owner` field. Only memory holds session `S`. Use `context.persist()` to checkpoint a request identifier before rotation and `context.checkOwner()` before retrying.
 
 ### MFA Methods
 
@@ -99,11 +98,6 @@ const { authClient } = createClients({
   auth: { url: 'http://localhost:8080/auth' },
   autoRefreshToken: true, // Enable automatic token refresh
   persistSession: true,
-  // Optional: coordinate refresh automatically
-  // - Browser: uses navigator.locks when available
-  // - Node/Bun: falls back to an in-process async mutex (not cross-process)
-  // crossTabRefreshLock: false,
-  // refreshLockKey: 'slauth:refresh:my-app',
 })
 
 // After user signs in
@@ -163,21 +157,21 @@ const response = await authClient.request.get('/api/user/profile')
 
 ### Error Handling
 
-The request client supports callback functions for handling authentication errors:
+#开发衍生# Handle [HTTP authorization failures](src/lib/fetch.ts) separately from temporary refresh errors so an outage does not force a new login.
 
 ```typescript
 const { authClient } = createClients({
   auth: { url: 'http://localhost:8080/auth' },
   autoRefreshToken: true,
   onUnauthorized: () => {
-    // Called when token refresh fails or user is not authenticated
+    // Called for an unresolved authorization failure
     console.log('User session expired')
     // Redirect to login page
     window.location.href = '/login'
   },
   onSessionRefreshed: (session) => {
     // Called when token is successfully refreshed
-    console.log('Session refreshed', session)
+    console.log('Session refreshed')
   },
   onAuthError: (error) => {
     // Called for general authentication errors
@@ -225,7 +219,7 @@ const { authClient } = createClients({
 })
 
 // Sign in
-const { data } = await authClient.signInWithPassword({
+await authClient.signInWithPassword({
   email: 'user@example.com',
   password: 'Password123!'
 })

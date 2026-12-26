@@ -1,12 +1,6 @@
 import { createClients } from '@cybersailor/slauth-ts'
 import mockProvider from '../providers/mock.vue'
 
-console.log('[demo:auth.ts] Module loading/reloading', {
-  timestamp: new Date().toISOString(),
-  localStorage_keys: Object.keys(localStorage),
-  session_exists: !!localStorage.getItem('aira.auth.token')
-})
-
 // Callback tracking for E2E tests
 interface CallbackTracker {
   onSessionRefreshed: number
@@ -42,9 +36,8 @@ const clients = createClients({
   admin: { url: `${baseUrl}/admin` },
   autoRefreshToken: true,
   persistSession: true,
-  debug: true,
+  debug: false,
   onSessionRefreshed: (session) => {
-    console.log('[demo:auth] onSessionRefreshed called', session)
     if (window.__authCallbacks) {
       window.__authCallbacks.onSessionRefreshed++
       window.__authCallbacks.lastRefreshedSession = session
@@ -85,6 +78,9 @@ if (!clients.authClient || !clients.adminClient) {
 
 export const authClient = clients.authClient
 export const adminClient = clients.adminClient
+export const sessionManager = clients.sessionManager
+
+if (import.meta.hot) import.meta.hot.dispose(() => sessionManager.dispose())
 
 console.log('[demo:auth.ts] Clients created', {
   hasAuthClient: !!authClient,

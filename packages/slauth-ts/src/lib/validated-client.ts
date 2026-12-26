@@ -1,4 +1,5 @@
-import { HttpClient, HttpClientConfig } from './fetch'
+import { TemporaryRefreshError } from './session-protocol'
+import { HttpTransport, HttpClientConfig } from './fetch'
 import { AuthError } from './errors'
 import { z } from 'zod'
 
@@ -8,15 +9,18 @@ export interface FetchResponse<T = any> {
   error: AuthError | null
 }
 
-export class ValidatedApiClient extends HttpClient {
+function requestFailed(error: unknown) {
+  if (error instanceof TemporaryRefreshError) throw error
+  return null
+}
+
+export class ValidatedApiClient extends HttpTransport {
   constructor(config: HttpClientConfig) {
     super(config)
   }
 
-  /** Override get to return FetchResponse */
-  // @ts-expect-error - Intentionally changing return type from AxiosResponse to FetchResponse
   async get<T>(url: string, options: any = {}): Promise<FetchResponse<T>> {
-    const response = await super.get<T>(url, options).catch(() => null)
+    const response = await this.send<T>('get', url, options).catch(requestFailed)
     
     if (!response) {
       return { data: null, error: { message: 'Request failed', key: 'request_failed' } }
@@ -36,10 +40,8 @@ export class ValidatedApiClient extends HttpClient {
     return { data: actualData as T, error: null }
   }
 
-  /** Override post to return FetchResponse */
-  // @ts-expect-error - Intentionally changing return type from AxiosResponse to FetchResponse
   async post<T>(url: string, body?: any, options: any = {}): Promise<FetchResponse<T>> {
-    const response = await super.post<T>(url, body, options).catch(() => null)
+    const response = await this.send<T>('post', url, options, body).catch(requestFailed)
     
     if (!response) {
       return { data: null, error: { message: 'Request failed', key: 'request_failed' } }
@@ -59,10 +61,8 @@ export class ValidatedApiClient extends HttpClient {
     return { data: actualData as T, error: null }
   }
 
-  /** Override put to return FetchResponse */
-  // @ts-expect-error - Intentionally changing return type from AxiosResponse to FetchResponse
   async put<T>(url: string, body?: any, options: any = {}): Promise<FetchResponse<T>> {
-    const response = await super.put<T>(url, body, options).catch(() => null)
+    const response = await this.send<T>('put', url, options, body).catch(requestFailed)
     
     if (!response) {
       return { data: null, error: { message: 'Request failed', key: 'request_failed' } }
@@ -82,10 +82,8 @@ export class ValidatedApiClient extends HttpClient {
     return { data: actualData as T, error: null }
   }
 
-  /** Override patch to return FetchResponse */
-  // @ts-expect-error - Intentionally changing return type from AxiosResponse to FetchResponse
   async patch<T>(url: string, body?: any, options: any = {}): Promise<FetchResponse<T>> {
-    const response = await super.patch<T>(url, body, options).catch(() => null)
+    const response = await this.send<T>('patch', url, options, body).catch(requestFailed)
     
     if (!response) {
       return { data: null, error: { message: 'Request failed', key: 'request_failed' } }
@@ -105,10 +103,8 @@ export class ValidatedApiClient extends HttpClient {
     return { data: actualData as T, error: null }
   }
 
-  /** Override delete to return FetchResponse */
-  // @ts-expect-error - Intentionally changing return type from AxiosResponse to FetchResponse
   async delete<T>(url: string, options: any = {}): Promise<FetchResponse<T>> {
-    const response = await super.delete<T>(url, options).catch(() => null)
+    const response = await this.send<T>('delete', url, options).catch(requestFailed)
     
     if (!response) {
       return { data: null, error: { message: 'Request failed', key: 'request_failed' } }
@@ -151,7 +147,7 @@ export class ValidatedApiClient extends HttpClient {
     }
     
     // 2. Call HttpClient and catch HTTP errors
-    const response = await super.post<T>(url, body, options).catch(() => null)
+    const response = await this.send<T>('post', url, options, body).catch(requestFailed)
     
     if (!response) {
       return {
@@ -209,7 +205,7 @@ export class ValidatedApiClient extends HttpClient {
   ): Promise<FetchResponse<T>> {
     
     // 1. Call HttpClient and catch HTTP errors
-    const response = await super.get<T>(url).catch(() => null)
+    const response = await this.send<T>('get', url, {}).catch(requestFailed)
     
     if (!response) {
       return {
@@ -279,7 +275,7 @@ export class ValidatedApiClient extends HttpClient {
     }
     
     // 2. Call HttpClient and catch HTTP errors
-    const response = await super.put<T>(url, body).catch(() => null)
+    const response = await this.send<T>('put', url, {}, body).catch(requestFailed)
     
     if (!response) {
       return {

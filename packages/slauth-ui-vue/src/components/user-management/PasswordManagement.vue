@@ -175,7 +175,7 @@ const handleSubmit = async () => {
   // Emit auth event
   emit('auth-event', {
     event: 'password_updated',
-    session: authClient.getSession(),
+    session: await authClient.getSession(),
     data: result
   })
 }

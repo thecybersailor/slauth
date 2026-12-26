@@ -3,40 +3,38 @@ import { MemoryStorage } from '../storage'
 import MockAdapter from 'axios-mock-adapter'
 
 class FakeNavigatorLocks {
-  private locked = false
-  private waiters: Array<() => void> = []
+  private locked = new Set<string>()
+  private waiters = new Map<string, Array<() => void>>()
 
   async request<T>(name: string, callback: () => Promise<T>): Promise<T> {
-    void name
-    if (this.locked) {
-      await new Promise<void>((resolve) => this.waiters.push(resolve))
-    }
-
-    this.locked = true
+    const waiting = this.waiters.get(name) ?? []
+    this.waiters.set(name, waiting)
+    if (this.locked.has(name)) await new Promise<void>(resolve => waiting.push(resolve))
+    this.locked.add(name)
     try {
       return await callback()
     } finally {
-      this.locked = false
-      const next = this.waiters.shift()
-      next?.()
+      this.locked.delete(name)
+      waiting.shift()?.()
     }
   }
 }
 
 describe('Cross-tab refresh coordination (navigator.locks)', () => {
-  let originalNavigator: any
-
   beforeEach(() => {
-    originalNavigator = (globalThis as any).navigator
-    ;(globalThis as any).navigator = {
-      ...(originalNavigator || {}),
-      locks: new FakeNavigatorLocks()
-    }
+    Object.assign(globalThis, {
+      window: new EventTarget(),
+      document: new EventTarget(),
+      navigator: { locks: new FakeNavigatorLocks() },
+      BroadcastChannel: class {
+        postMessage(value: unknown) { expect(value).toBeNull() }
+        close() {}
+      }
+    })
   })
 
   afterEach(() => {
-    ;(globalThis as any).navigator = originalNavigator
-    jest.clearAllMocks()
+    for (const key of ['window', 'document', 'navigator', 'BroadcastChannel']) Reflect.deleteProperty(globalThis, key)
   })
 
   it('should handle high concurrency with slow refresh and reuse refreshed session', async () => {
@@ -47,6 +45,7 @@ describe('Cross-tab refresh coordination (navigator.locks)', () => {
     const baseURL = 'http://localhost:8080/auth'
 
     const session = {
+      owner: 'a'.repeat(32),
       access_token: 'access-token-1',
       refresh_token: 'refresh-token-1',
       expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -59,7 +58,6 @@ describe('Cross-tab refresh coordination (navigator.locks)', () => {
       storageKey,
       autoRefreshToken: true,
       persistSession: true,
-      crossTabRefreshLock: true,
       debug: false
     })
     const authClientB = new AuthApi(baseURL, {
@@ -67,7 +65,6 @@ describe('Cross-tab refresh coordination (navigator.locks)', () => {
       storageKey,
       autoRefreshToken: true,
       persistSession: true,
-      crossTabRefreshLock: true,
       debug: false
     })
 
@@ -154,6 +151,7 @@ describe('Cross-tab refresh coordination (navigator.locks)', () => {
     const baseURL = 'http://localhost:8080/auth'
 
     const session = {
+      owner: 'a'.repeat(32),
       access_token: 'access-token-1',
       refresh_token: 'refresh-token-1',
       expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -166,7 +164,6 @@ describe('Cross-tab refresh coordination (navigator.locks)', () => {
       storageKey,
       autoRefreshToken: true,
       persistSession: true,
-      crossTabRefreshLock: true,
       debug: false
     })
     const authClientB = new AuthApi(baseURL, {
@@ -174,7 +171,6 @@ describe('Cross-tab refresh coordination (navigator.locks)', () => {
       storageKey,
       autoRefreshToken: true,
       persistSession: true,
-      crossTabRefreshLock: true,
       debug: false
     })
 
@@ -240,29 +236,14 @@ describe('Cross-tab refresh coordination (navigator.locks)', () => {
   })
 })
 
-describe('Refresh coordination fallback (no navigator.locks)', () => {
-  let originalNavigator: any
-
-  beforeEach(() => {
-    originalNavigator = (globalThis as any).navigator
-    // Remove Web Locks API to force Node/Bun fallback lock
-    ;(globalThis as any).navigator = {
-      ...(originalNavigator || {})
-    }
-    delete (globalThis as any).navigator.locks
-  })
-
-  afterEach(() => {
-    ;(globalThis as any).navigator = originalNavigator
-    jest.clearAllMocks()
-  })
-
+describe('In-process refresh coordination outside the browser', () => {
   it('should still only perform one refresh across two AuthApi instances', async () => {
     const storage = new MemoryStorage()
     const storageKey = 'test.auth.token'
     const baseURL = 'http://localhost:8080/auth'
 
     const session = {
+      owner: 'a'.repeat(32),
       access_token: 'access-token-1',
       refresh_token: 'refresh-token-1',
       expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -275,7 +256,6 @@ describe('Refresh coordination fallback (no navigator.locks)', () => {
       storageKey,
       autoRefreshToken: true,
       persistSession: true,
-      crossTabRefreshLock: true,
       debug: false
     })
     const authClientB = new AuthApi(baseURL, {
@@ -283,7 +263,6 @@ describe('Refresh coordination fallback (no navigator.locks)', () => {
       storageKey,
       autoRefreshToken: true,
       persistSession: true,
-      crossTabRefreshLock: true,
       debug: false
     })
 

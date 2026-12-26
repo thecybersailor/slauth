@@ -183,7 +183,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, onMounted, watch } from 'vue'
+import { ref, computed, reactive, onMounted } from 'vue'
 import type { Types } from '@cybersailor/slauth-ts'
 import { mergeLocalization } from '../../localization'
 import type { Localization, AuthEvent } from '../../types'
@@ -352,20 +352,8 @@ const removeFactor = async (factorId: string) => {
   })
 }
 
-// Load factors on mount
-onMounted(() => {
-  if (authClient.isAuthenticated()) {
-    loadFactors()
-  }
-})
-
-// Watch for auth state changes
-watch(() => authClient.isAuthenticated(), (isAuthenticated) => {
-  if (isAuthenticated) {
-    loadFactors()
-  } else {
-    factors.value = []
-  }
+onMounted(async () => {
+  if (await authClient.isAuthenticated()) await loadFactors()
 })
 </script>
 

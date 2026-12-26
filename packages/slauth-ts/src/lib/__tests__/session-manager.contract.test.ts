@@ -13,6 +13,7 @@ describe('SessionManager hard-cut contract', () => {
     storage.setItem(
       storageKey,
       JSON.stringify({
+        owner: 'a'.repeat(32),
         access_token: 'expired-token',
         refresh_token: 'refresh-token-1',
         expires_at: Math.floor(Date.now() / 1000) - 3600,

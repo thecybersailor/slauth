@@ -183,11 +183,11 @@ export function createSlauthAdapter(authClient: AuthApi): AuthAdapter {
 
     // ==================== Session Management ====================
     
-    getSession(): Session | null {
-      return authClient.getSession() as Session | null
+    getSession(): Promise<Session | null> {
+      return authClient.getSession() as Promise<Session | null>
     },
 
-    isAuthenticated(): boolean {
+    isAuthenticated(): Promise<boolean> {
       return authClient.isAuthenticated()
     },
 

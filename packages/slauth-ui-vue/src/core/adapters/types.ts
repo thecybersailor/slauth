@@ -208,12 +208,12 @@ export interface AuthAdapter {
   /**
    * Get current session
    */
-  getSession(): Session | null
+  getSession(): Promise<Session | null>
 
   /**
    * Check if user is authenticated
    */
-  isAuthenticated(): boolean
+  isAuthenticated(): Promise<boolean>
 
   /**
    * Get current user

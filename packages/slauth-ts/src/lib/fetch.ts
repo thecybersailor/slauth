@@ -15,6 +15,7 @@ export interface HttpClientConfig {
   timeout?: number | undefined
   debug?: boolean | undefined
   autoRefreshToken?: boolean | undefined
+  sessionGeneration?: (() => number) | undefined
   refreshTokenFn?: (() => Promise<boolean>) | undefined
   /** Callback when 401 unauthorized error occurs or refresh fails */
   onUnauthorized?: (() => void) | undefined
@@ -35,11 +36,11 @@ export interface RequestOptions extends Omit<AxiosRequestConfig, 'url' | 'method
   body?: any
 }
 
-type RawRequestConfig = AxiosRequestConfig & { _retry?: boolean; _skipAutoRefresh?: boolean }
+type RawRequestConfig = AxiosRequestConfig & { _generation?: number; _retry?: boolean; _skipAutoRefresh?: boolean }
 
 /** HTTP client for slauth API */
-export class HttpClient {
-  private client: AxiosInstance
+export class HttpTransport {
+  protected client: AxiosInstance
   private debug: boolean
   protected config: HttpClientConfig
   private refreshInFlight: Promise<boolean> | null = null
@@ -70,6 +71,19 @@ export class HttpClient {
     this.setupInterceptors()
   }
 
+  private async refreshFor(request: RawRequestConfig): Promise<boolean> {
+    if (!this.config.sessionGeneration) return this.refreshTokenSingleflight()
+    const generation = request._generation
+    const authorization = request.headers?.Authorization
+    if (generation !== this.config.sessionGeneration() || !authorization) return false
+    if (authorization !== this.client.defaults.headers.common.Authorization) return true
+    const refreshed = await this.config.refreshTokenFn!().catch(error => {
+      if (generation !== this.config.sessionGeneration!()) return false
+      throw error
+    })
+    return refreshed && generation === this.config.sessionGeneration()
+  }
+
   private async refreshTokenSingleflight(): Promise<boolean> {
     if (!this.config.refreshTokenFn) return false
 
@@ -97,6 +111,12 @@ export class HttpClient {
     // Request interceptor
     this.client.interceptors.request.use(
       (config) => {
+        if (this.config.sessionGeneration && !(config as RawRequestConfig)._retry) {
+          const request = config as RawRequestConfig
+          if (config.headers.Authorization === this.client.defaults.headers.common.Authorization) {
+            request._generation = this.config.sessionGeneration()
+          }
+        }
         // Handle FormData: remove Content-Type to let browser set it with boundary
         if (config.data instanceof FormData) {
           delete config.headers['Content-Type']
@@ -107,7 +127,6 @@ export class HttpClient {
           method: config.method?.toUpperCase(),
           url: config.url,
           hasAuthHeader: !!authHeader,
-          authHeaderPreview: authHeader ? `${String(authHeader).substring(0, 30)}...` : null,
           isFormData: config.data instanceof FormData
         })
         debugLog(this.debug, `[slauth] ${config.method?.toUpperCase()} ${config.url}`, {
@@ -147,15 +166,15 @@ export class HttpClient {
           
           const isRefreshTokenRequest = hasSkipFlag || isRefreshTokenEndpoint
           
-          if (!isRefreshTokenRequest && this.config.autoRefreshToken && this.config.refreshTokenFn && !originalRequest._retry) {
+          if (!isRefreshTokenRequest && this.config.autoRefreshToken !== false && this.config.refreshTokenFn && !originalRequest._retry) {
             originalRequest._retry = true
             
             debugLog(this.debug, '[slauth] Attempting to refresh token')
             
             // Attempt to refresh token
-            const refreshSuccess = await this.refreshTokenSingleflight()
+            const refreshSuccess = await this.refreshFor(originalRequest)
             
-            if (refreshSuccess) {
+            if (refreshSuccess && originalRequest._generation === this.config.sessionGeneration?.()) {
               debugLog(this.debug, '[slauth] Token refresh successful, retrying request')
               // Update the Authorization header in the original request with the new token
               const newToken = this.client.defaults.headers.common['Authorization']
@@ -170,8 +189,7 @@ export class HttpClient {
               // Refresh failed, trigger onUnauthorized
               this.config.onUnauthorized?.()
             }
-          } else {
-            // Auto refresh not enabled, already retried, or is refresh token request, trigger onUnauthorized
+          } else if (!isRefreshTokenRequest) {
             this.config.onUnauthorized?.()
           }
         }
@@ -190,7 +208,6 @@ export class HttpClient {
   setAuth(token: string | null) {
     debugLog(this.debug, '[slauth:fetch] setAuth called', { 
       hasToken: !!token, 
-      tokenPreview: token ? `${token.substring(0, 20)}...` : null,
       stackTrace: new Error().stack?.split('\n').slice(2, 5).join('\n')
     })
     if (token) {
@@ -219,34 +236,9 @@ export class HttpClient {
     return derived
   }
 
-  /** Make a GET request */
-  async get<T = any>(url: string, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
-    const { noResolveJson, redirectTo, body, ...axiosConfig } = options
-    return this.client.get<T>(url, axiosConfig)
-  }
-
-  /** Make a POST request */
-  async post<T = any>(url: string, body?: any, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
-    const { noResolveJson, redirectTo, body: _, ...axiosConfig } = options
-    return this.client.post<T>(url, body, axiosConfig)
-  }
-
-  /** Make a PUT request */
-  async put<T = any>(url: string, body?: any, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
-    const { noResolveJson, redirectTo, body: _, ...axiosConfig } = options
-    return this.client.put<T>(url, body, axiosConfig)
-  }
-
-  /** Make a PATCH request */
-  async patch<T = any>(url: string, body?: any, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
-    const { noResolveJson, redirectTo, body: _, ...axiosConfig } = options
-    return this.client.patch<T>(url, body, axiosConfig)
-  }
-
-  /** Make a DELETE request */
-  async delete<T = any>(url: string, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
-    const { noResolveJson, redirectTo, body, ...axiosConfig } = options
-    return this.client.delete<T>(url, axiosConfig)
+  protected send<T>(method: string, url: string, options: RequestOptions = {}, data?: unknown) {
+    const { noResolveJson, redirectTo, body, ...config } = options
+    return this.client.request<T>({ ...config, method, url, ...(data === undefined ? {} : { data }) })
   }
 
   /** Fetch-style request that always resolves HTTP responses, preserving refresh semantics */
@@ -274,9 +266,9 @@ export class HttpClient {
       (requestUrl.includes('grant_type=refresh_token') || requestUrl.includes('refresh_token'))
     const isRefreshTokenRequest = hasSkipFlag || isRefreshTokenEndpoint
 
+    if (isRefreshTokenRequest) return response
     if (
-      isRefreshTokenRequest ||
-      !this.config.autoRefreshToken ||
+      this.config.autoRefreshToken === false ||
       !this.config.refreshTokenFn ||
       config._retry
     ) {
@@ -284,8 +276,8 @@ export class HttpClient {
       return response
     }
 
-    const refreshSuccess = await this.refreshTokenSingleflight()
-    if (!refreshSuccess) {
+    const refreshSuccess = await this.refreshFor(response.config)
+    if (!refreshSuccess || (response.config as RawRequestConfig)._generation !== this.config.sessionGeneration?.()) {
       this.config.onUnauthorized?.()
       return response
     }
@@ -351,6 +343,33 @@ export class HttpClient {
     }
 
     return new AuthNetworkError(error?.message)
+  }
+}
+
+export class HttpClient extends HttpTransport {
+  /** Make a GET request */
+  async get<T = any>(url: string, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
+    return this.send<T>('get', url, options)
+  }
+
+  /** Make a POST request */
+  async post<T = any>(url: string, body?: any, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
+    return this.send<T>('post', url, options, body)
+  }
+
+  /** Make a PUT request */
+  async put<T = any>(url: string, body?: any, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
+    return this.send<T>('put', url, options, body)
+  }
+
+  /** Make a PATCH request */
+  async patch<T = any>(url: string, body?: any, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
+    return this.send<T>('patch', url, options, body)
+  }
+
+  /** Make a DELETE request */
+  async delete<T = any>(url: string, options: RequestOptions = {}): Promise<AxiosResponse<T>> {
+    return this.send<T>('delete', url, options)
   }
 }
 

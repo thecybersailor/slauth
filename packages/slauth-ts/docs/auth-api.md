@@ -24,13 +24,7 @@ The legacy helpers below remain available for compatibility:
 
 ## Methods
 
-### createAuthError
-
-```typescript
-createAuthError(message: string): AuthError
-```
-
-`AuthApi` delegates session lifecycle to `SessionManager`. Consumers should treat `getSession()` and `isAuthenticated()` as async APIs and should not read storage directly.
+#开发衍生# To keep session recovery consistent, [AuthApi](../src/AuthApi.ts) delegates persistence, manual refresh, HTTP 401 recovery and logout to the shared [SessionManager](../README.md#session-model). Await `getSession()` or `isAuthenticated()` before making authorization decisions. On `TemporaryRefreshError`, retry later. A missing or permanently rejected session resolves to `null` from `getSession()`.
 
 ### signUp
 

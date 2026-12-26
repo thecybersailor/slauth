@@ -21,13 +21,12 @@ export class AdminApi {
         persistSession: config.persistSession,
         storage: config.storage,
         storageKey: config.storageKey,
-        crossTabRefreshLock: config.crossTabRefreshLock,
-        refreshLockKey: config.refreshLockKey,
         debug: config.debug,
         timeout: config.timeout,
         onSessionRefreshed: config.onSessionRefreshed
       })
     this.api = new ValidatedApiClient({
+      sessionGeneration: () => this.sessionManager.generation,
       refreshTokenFn: async () => (await this.sessionManager.refreshSession()) !== null,
       baseURL,
       ...config
@@ -36,7 +35,7 @@ export class AdminApi {
       this.api.setAuth(token)
     })
     queueMicrotask(() => {
-      void this.sessionManager.initialize()
+      void this.sessionManager.initialize().catch(() => {})
     })
   }
 

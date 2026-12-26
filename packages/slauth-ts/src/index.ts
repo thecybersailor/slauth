@@ -4,9 +4,13 @@ export { createClients } from './createClients'
 // API client exports
 export { AuthApi } from './AuthApi'
 export { AdminApi } from './AdminApi'
-export { SessionManager } from './lib/session-manager'
+export * from './lib/session-manager'
+export { TemporaryRefreshError } from './lib/session-protocol'
 export { HttpClient, createHttpClient } from './lib/fetch'
 export type { HttpClientConfig, RequestOptions } from './lib/fetch'
+
+export type { SupportedStorage } from './lib/storage'
+export { MemoryStorage } from './lib/storage'
 
 // Type exports
 export * from './lib/types'

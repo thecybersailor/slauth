@@ -4,7 +4,9 @@
 
 **Goal:** 在 `slauth-ts` 中引入唯一 `SessionManager` 真相层，移除旧的同步/共享引用 session 路径，并从当前 `0.10.7` 基线发布 breaking 版本。
 
-**Architecture:** 这次改造采用硬切，不保留兼容 API，不提供 fallback。`StorageManager` 只负责持久化，`SessionManager` 统一负责初始化、refresh、401 恢复、状态清理与广播；`AuthApi` 和 `AdminApi` 只消费 `SessionManager`。公共类库的代码和文档不提及任何下游项目名；下游应用升级在各自仓库单独执行。
+#用户主张# The Slauth TypeScript library owns the session lifecycle and uses browser `localStorage` by default.
+
+#开发衍生# To keep authorization decisions consistent, [SessionManager](../../packages/slauth-ts/src/lib/session-manager.ts) owns persistence, initialization, renewal, HTTP 401 recovery, logout and cross-tab notifications. See the [session contract](../../packages/slauth-ts/README.md#session-model).
 
 **Tech Stack:** TypeScript, Jest, Axios, Zod, npm, Vue 3, Vue Router, Vitest
 
@@ -107,15 +109,7 @@ export class SessionManager {
 }
 ```
 
-**Step 2: 让 `StorageManager` 只保留持久化职责**
-
-```ts
-async loadSession(): Promise<Session | null> {}
-async saveSession(session: Session): Promise<void> {}
-async removeSession(): Promise<void> {}
-```
-
-明确删除 `checkExpiry` 这种认证语义参数，过期判断只允许出现在 `SessionManager`。
+#开发衍生# To avoid duplicate credential records, [SupportedStorage](../../packages/slauth-ts/src/lib/storage.ts) exposes only key-based reads, writes and removals.
 
 **Step 3: 运行 contract tests，验证 `SessionManager` 自身行为通过**
 
@@ -450,12 +444,12 @@ Expected: PASS
 
 Checklist:
 - 只有一个 session 真相层：`SessionManager`
-- `StorageManager` 不再判断过期，不再决定认证状态
+- #开发衍生# Verify [storage isolation and persistence](../../packages/slauth-ts/src/lib/__tests__/storage.test.ts) through the session manager.
 - `AuthApi.getSession()` 是异步权威接口
 - `AdminApi.setSession()` 已删除
 - 下游应用不再自己解析 JWT `exp` 来决定登出
 - 401 恢复路径只有一条：`refreshSession()`
-- refresh 失败后立即 fast-fail，触发 `onUnauthorized`
+- #开发衍生# Verify [temporary renewal failures](../../packages/slauth-ts/src/lib/__tests__/session-lifecycle.test.ts) preserve stored credentials and avoid `onUnauthorized` so callers can retry.
 - README / docs / demo / CHANGELOG / version 全部与新 API 一致
 - npm 包已发布，tag 已推送
 

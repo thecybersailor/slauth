@@ -24,6 +24,7 @@ describe('Session Auto-Refresh on Initialization', () => {
   it('should auto-refresh expired session on initialization', async () => {
     // Create expired session
     const expiredSession = {
+      owner: 'a'.repeat(32),
       access_token: 'expired-token',
       refresh_token: 'valid-refresh-token',
       expires_at: Math.floor(Date.now() / 1000) - 3600, // Expired 1 hour ago
@@ -74,6 +75,7 @@ describe('Session Auto-Refresh on Initialization', () => {
   it('should clear session if auto-refresh is disabled', async () => {
     // Create expired session
     const expiredSession = {
+      owner: 'a'.repeat(32),
       access_token: 'expired-token',
       refresh_token: 'valid-refresh-token',
       expires_at: Math.floor(Date.now() / 1000) - 3600,
@@ -99,6 +101,7 @@ describe('Session Auto-Refresh on Initialization', () => {
   it('should use valid session without refresh', async () => {
     // Create valid session
     const validSession = {
+      owner: 'a'.repeat(32),
       access_token: 'valid-token',
       refresh_token: 'valid-refresh-token',
       expires_at: Math.floor(Date.now() / 1000) + 3600, // Expires in 1 hour

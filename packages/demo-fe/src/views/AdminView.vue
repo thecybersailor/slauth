@@ -32,13 +32,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue'
 import { AdminLayout, Section } from '@cybersailor/slauth-ui-vue'
-import { authClient, adminClient } from '../lib/auth'
-
-const session = authClient.getSession()
-if (session) {
-  adminClient.setSession(session)
-}
-
+import { adminClient } from '../lib/auth'
 
 const updateDarkMode = () => {
   const theme = document.documentElement.getAttribute('data-theme')
