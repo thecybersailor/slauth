@@ -1,0 +1,72 @@
+name: Publish Slauth clients to npm
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: slauth-npm-main
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'thecybersailor/slauth' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build TypeScript before its Vue consumer
+        run: |
+          mkdir "$GITHUB_WORKSPACE/release"
+          for client in slauth-ts slauth-ui-vue; do
+            (
+              cd "packages/$client"
+              npm ci --ignore-scripts --no-audit --no-fund
+              npm run build
+              npm pack --ignore-scripts --pack-destination "$GITHUB_WORKSPACE/release"
+            )
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: slauth-clients
+          path: release/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: slauth-clients
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Publish in dependency order with npm trusted publishing
+        run: |
+          npm install --global npm@12.2.3 --ignore-scripts
+          for client in slauth-ts slauth-ui-vue; do
+            archive=(./cybersailor-"$client"-*.tgz)
+            test "${#archive[@]}" = 1
+            version=$(tar -xOf "$archive" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")
+            spec="@cybersailor/$client@$version"
+            if npm view "$spec" version --prefer-online >version.txt 2>lookup.log; then
+              grep -Fxq "$version" version.txt
+              echo "Already published: $spec"
+            else
+              grep -q E404 lookup.log || { cat lookup.log; exit 1; }
+              npm publish "$archive" --ignore-scripts --access public --provenance=false --registry=https://registry.npmjs.org/
+            fi
+          done
